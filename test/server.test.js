@@ -153,8 +153,9 @@ async function retained(roomId, sendAll) {
     const guest = await connect();
     const session = await join(guest, roomId);
     const marker = await ask(guest, 'send_message', { text: 'marker' });
-    drop(guest);
     await sendAll();
+    // Drop only now: slow uploads could outlast the short grace period
+    drop(guest);
     return (await resume(await connect(), session, marker.messageId)).messages;
 }
 

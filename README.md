@@ -16,6 +16,7 @@ A lightweight, modern, zero-trace temporary chat web application built with **No
   - **Self-Destruct Timer**: Rooms automatically expire after the configured time (15 mins, 30 mins, 1 hr, 3 hrs, 24 hrs).
   - **Host Burn Button**: Host can instantly wipe and destroy the room for all users at any moment.
   - **Auto-Cleanup**: Rooms are immediately purged from memory once all users leave.
+  - **Reconnect Grace Period**: If a connection drops, that user's place is held for 30 seconds so they can rejoin automatically (set `RECONNECT_GRACE_MS` to change it).
 - **Rich Real-Time Chat**:
   - Real-time messages with timestamps and user color tags.
   - Live typing indicator (`Alice is typing...`).

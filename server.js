@@ -18,9 +18,14 @@ const PORT = process.env.PORT || 3000;
 const MAX_ROOM_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 // Maximum history payload sent on join_room (5MB)
 const MAX_HISTORY_BYTES = 5 * 1024 * 1024;
+const MAX_ROOM_MESSAGES = 100;
+const MAX_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_VOICE_BYTES = 2 * 1024 * 1024;
+// How long a dropped user keeps their place in the room before being removed
+const RECONNECT_GRACE_MS = parseInt(process.env.RECONNECT_GRACE_MS, 10) || 30000;
 
 // In-memory data store only - zero persistence for privacy
-// Map<roomId, { id, hostSocketId, hostName, createdAt, ttlMs, expiresAt, participants: Map<socketId, user>, messages: [], attachmentBytes: number }>
+// Map<roomId, { id, hostId, hostName, createdAt, ttlMs, expiresAt, participants: Map<userId, user>, sessions: Map<userId, { token, socketId, graceTimer }>, messages: [], attachmentBytes: number }>
 const rooms = new Map();
 
 // Random Room ID generator with cryptographic randomness
@@ -64,6 +69,66 @@ function safeAck(callback, data) {
     }
 }
 
+// Validate a base64 data URL and measure its real decoded size. Returns null if malformed.
+function measureDataUrl(dataUrl, requiredPrefix) {
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith(requiredPrefix)) return null;
+    const marker = ';base64,';
+    const markerIdx = dataUrl.slice(0, 200).indexOf(marker);
+    if (markerIdx === -1) return null;
+    const base64 = dataUrl.slice(markerIdx + marker.length);
+    if (base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) return null;
+    const padding = base64.endsWith('==') ? 2 : (base64.endsWith('=') ? 1 : 0);
+    return base64.length / 4 * 3 - padding;
+}
+
+function attachmentSize(msg) {
+    return msg.fileSize || msg.audioSize || 0;
+}
+
+// Store a message, evicting old ones to respect the room's attachment and message limits
+function storeMessage(room, msg) {
+    const size = attachmentSize(msg);
+    while (size > 0 && room.attachmentBytes + size > MAX_ROOM_ATTACHMENT_BYTES) {
+        const oldestIdx = room.messages.findIndex(m => attachmentSize(m) > 0);
+        if (oldestIdx === -1) break;
+        const [oldest] = room.messages.splice(oldestIdx, 1);
+        room.attachmentBytes -= attachmentSize(oldest);
+    }
+    room.messages.push(msg);
+    room.attachmentBytes += size;
+    if (room.messages.length > MAX_ROOM_MESSAGES) {
+        room.attachmentBytes -= attachmentSize(room.messages.shift());
+    }
+}
+
+// Most recent messages, bounded to prevent client DoS
+function recentHistory(room) {
+    const history = [];
+    let historyBytes = 0;
+    for (let i = room.messages.length - 1; i >= 0 && history.length < 50; i--) {
+        const msg = room.messages[i];
+        const msgBytes = (msg.fileData || msg.audioData || msg.text || '').length;
+        if (historyBytes + msgBytes > MAX_HISTORY_BYTES) break;
+        history.unshift(msg);
+        historyBytes += msgBytes;
+    }
+    return history;
+}
+
+// Register a user in a room. The token is private to them and lets them resume after a drop.
+function addParticipant(room, socket, user) {
+    const token = crypto.randomBytes(24).toString('hex');
+    room.participants.set(user.id, user);
+    room.sessions.set(user.id, { token, socketId: socket.id, graceTimer: null });
+    socket.join(room.id);
+    return token;
+}
+
+// Client-generated id, echoed back so the sender can tell whether a message got through
+function sanitizeClientId(clientId) {
+    return typeof clientId === 'string' ? clientId.slice(0, 64) : undefined;
+}
+
 // Room destruction helper with explicit channel removal
 function destroyRoom(roomId, eventName = 'room_expired', payload = {}) {
     const room = rooms.get(roomId);
@@ -72,6 +137,7 @@ function destroyRoom(roomId, eventName = 'room_expired', payload = {}) {
     io.to(roomId).emit(eventName, payload);
     // Explicitly unsubscribe all sockets from the Socket.IO channel
     io.in(roomId).socketsLeave(roomId);
+    for (const session of room.sessions.values()) clearTimeout(session.graceTimer);
     rooms.delete(roomId);
     console.log(`[Room Event] Room destroyed (${eventName}).`);
 }
@@ -134,7 +200,7 @@ io.on('connection', (socket) => {
 
             // Clean up any previous active room session for this socket
             if (currentRoomId) {
-                handleUserExit(socket, currentRoomId, currentUser);
+                handleUserExit(currentRoomId, currentUser);
                 currentRoomId = null;
                 currentUser = null;
             }
@@ -145,39 +211,41 @@ io.on('connection', (socket) => {
             const ttlMs = Math.min(Math.max(ttl, 5), 1440) * 60 * 1000;
             const roomId = generateRoomId();
 
+            const userId = crypto.randomUUID();
             const room = {
                 id: roomId,
-                hostSocketId: socket.id,
+                hostId: userId,
                 hostName: cleanName,
                 createdAt: Date.now(),
                 ttlMs: ttlMs,
                 expiresAt: Date.now() + ttlMs,
                 participants: new Map(),
+                sessions: new Map(),
                 messages: [],
                 attachmentBytes: 0
             };
 
             const user = {
-                id: socket.id,
+                id: userId,
                 username: cleanName,
                 avatarColor: safeColor,
                 isHost: true,
                 joinedAt: Date.now()
             };
 
-            room.participants.set(socket.id, user);
             rooms.set(roomId, room);
+            const token = addParticipant(room, socket, user);
 
             currentRoomId = roomId;
             currentUser = user;
 
-            socket.join(roomId);
             console.log('[Room Event] New room created');
 
             safeAck(callback, {
                 success: true,
                 roomId: roomId,
                 user: user,
+                token: token,
                 expiresAt: room.expiresAt,
                 participants: Array.from(room.participants.values())
             });
@@ -196,7 +264,7 @@ io.on('connection', (socket) => {
 
             // Clean up any previous active room session for this socket
             if (currentRoomId) {
-                handleUserExit(socket, currentRoomId, currentUser);
+                handleUserExit(currentRoomId, currentUser);
                 currentRoomId = null;
                 currentUser = null;
             }
@@ -210,21 +278,17 @@ io.on('connection', (socket) => {
                 return safeAck(callback, { success: false, message: 'Room not found or has already expired.' });
             }
 
-            const isHost = room.hostSocketId === socket.id;
-
             const user = {
-                id: socket.id,
+                id: crypto.randomUUID(),
                 username: cleanName,
                 avatarColor: safeColor,
-                isHost: isHost,
+                isHost: false,
                 joinedAt: Date.now()
             };
 
-            room.participants.set(socket.id, user);
+            const token = addParticipant(room, socket, user);
             currentRoomId = cleanRoomId;
             currentUser = user;
-
-            socket.join(cleanRoomId);
 
             // Notify everyone else in the room
             socket.to(cleanRoomId).emit('user_joined', {
@@ -235,29 +299,53 @@ io.on('connection', (socket) => {
 
             console.log('[Room Event] User joined room');
 
-            // Assemble bounded history payload to prevent client DoS
-            const history = [];
-            let historyBytes = 0;
-            for (let i = room.messages.length - 1; i >= 0 && history.length < 50; i--) {
-                const msg = room.messages[i];
-                const msgBytes = msg.fileData ? msg.fileData.length : (msg.text ? msg.text.length : 0);
-                if (historyBytes + msgBytes > MAX_HISTORY_BYTES) break;
-                history.unshift(msg);
-                historyBytes += msgBytes;
-            }
-
             safeAck(callback, {
                 success: true,
                 roomId: room.id,
                 user: user,
+                token: token,
                 expiresAt: room.expiresAt,
                 participants: Array.from(room.participants.values()),
-                messages: history
+                messages: recentHistory(room)
             });
         } catch (err) {
             console.error('[Join Room Error]', err.message);
             safeAck(callback, { success: false, message: 'Could not join room' });
         }
+    });
+
+    // Resume a session after the connection dropped
+    socket.on('resume_room', (payload, callback) => {
+        const { roomId, userId, token, lastMessageId } = payload && typeof payload === 'object' ? payload : {};
+        const room = rooms.get(roomId);
+        const session = room && isRoomActive(room) ? room.sessions.get(userId) : null;
+        if (!session || session.token !== token) {
+            return safeAck(callback, { success: false, message: 'This room is no longer available.' });
+        }
+
+        if (currentRoomId && currentUser.id !== userId) {
+            handleUserExit(currentRoomId, currentUser);
+        }
+
+        clearTimeout(session.graceTimer);
+        session.graceTimer = null;
+        const oldSocketId = session.socketId;
+        session.socketId = socket.id;
+        currentRoomId = room.id;
+        currentUser = room.participants.get(userId);
+        socket.join(room.id);
+        // The old connection may be dead without the server having noticed yet
+        if (oldSocketId !== socket.id) io.sockets.sockets.get(oldSocketId)?.disconnect(true);
+
+        const lastSeenIdx = room.messages.findIndex(m => m.id === lastMessageId);
+        safeAck(callback, {
+            success: true,
+            user: currentUser,
+            expiresAt: room.expiresAt,
+            participants: Array.from(room.participants.values()),
+            messages: lastSeenIdx === -1 ? recentHistory(room) : room.messages.slice(lastSeenIdx + 1),
+            reactions: Object.fromEntries(room.messages.map(m => [m.id, m.reactions]))
+        });
     });
 
     // Send Message
@@ -291,6 +379,7 @@ io.on('connection', (socket) => {
 
         const messageData = {
             id: crypto.randomUUID(),
+            clientId: sanitizeClientId(payload.clientId),
             type: 'text',
             sender: {
                 id: currentUser.id,
@@ -304,16 +393,7 @@ io.on('connection', (socket) => {
             timestamp: Date.now()
         };
 
-        // Cache in memory up to 100 messages
-        room.messages.push(messageData);
-        if (room.messages.length > 100) {
-            const evicted = room.messages.shift();
-            if (evicted.type === 'file' && evicted.fileData) {
-                room.attachmentBytes = Math.max(0, room.attachmentBytes - (evicted.fileSize || 0));
-            } else if (evicted.type === 'voice' && evicted.audioData) {
-                room.attachmentBytes = Math.max(0, room.attachmentBytes - (evicted.audioSize || 0));
-            }
-        }
+        storeMessage(room, messageData);
 
         io.to(currentRoomId).emit('new_message', messageData);
         safeAck(callback, { success: true, messageId: messageData.id });
@@ -334,13 +414,12 @@ io.on('connection', (socket) => {
             return safeAck(callback, { success: false, message: 'Room does not exist or expired' });
         }
 
-        const audioData = typeof payload.audioData === 'string' ? payload.audioData : '';
-        if (!audioData.startsWith('data:audio/') || !audioData.includes(';base64,')) {
+        const audioData = payload.audioData;
+        const audioSize = measureDataUrl(audioData, 'data:audio/');
+        if (audioSize === null) {
             return safeAck(callback, { success: false, message: 'Invalid audio format' });
         }
-
-        const audioSize = Math.round(audioData.length * 0.75);
-        if (audioSize <= 0 || audioSize > 2 * 1024 * 1024) {
+        if (audioSize <= 0 || audioSize > MAX_VOICE_BYTES) {
             return safeAck(callback, { success: false, message: 'Audio must be under 2MB' });
         }
 
@@ -355,17 +434,9 @@ io.on('connection', (socket) => {
             };
         }
 
-        while (room.attachmentBytes + audioSize > MAX_ROOM_ATTACHMENT_BYTES && room.messages.length > 0) {
-            const oldestIdx = room.messages.findIndex(m => (m.type === 'file' && m.fileData) || (m.type === 'voice' && m.audioData));
-            if (oldestIdx === -1) break;
-            const oldest = room.messages[oldestIdx];
-            const freed = oldest.fileSize || oldest.audioSize || 0;
-            room.attachmentBytes = Math.max(0, room.attachmentBytes - freed);
-            room.messages.splice(oldestIdx, 1);
-        }
-
         const messageData = {
             id: crypto.randomUUID(),
+            clientId: sanitizeClientId(payload.clientId),
             type: 'voice',
             sender: {
                 id: currentUser.id,
@@ -381,16 +452,7 @@ io.on('connection', (socket) => {
             timestamp: Date.now()
         };
 
-        room.attachmentBytes += audioSize;
-        room.messages.push(messageData);
-        if (room.messages.length > 100) {
-            const evicted = room.messages.shift();
-            if (evicted.type === 'file' && evicted.fileData) {
-                room.attachmentBytes = Math.max(0, room.attachmentBytes - (evicted.fileSize || 0));
-            } else if (evicted.type === 'voice' && evicted.audioData) {
-                room.attachmentBytes = Math.max(0, room.attachmentBytes - (evicted.audioSize || 0));
-            }
-        }
+        storeMessage(room, messageData);
 
         io.to(currentRoomId).emit('new_message', messageData);
         safeAck(callback, { success: true, messageId: messageData.id });
@@ -448,32 +510,19 @@ io.on('connection', (socket) => {
             return safeAck(callback, { success: false, message: 'Room does not exist or expired' });
         }
 
-        const fileSize = parseInt(payload.fileSize, 10) || 0;
-        // 8MB individual file limit
-        if (fileSize <= 0 || fileSize > 8 * 1024 * 1024) {
-            return safeAck(callback, { success: false, message: 'File must be between 1 byte and 8MB' });
-        }
-
-        const fileData = typeof payload.fileData === 'string' ? payload.fileData : '';
-        // Validate that data URL starts with safe MIME schema
-        if (!fileData.startsWith('data:') || !fileData.includes(';base64,')) {
+        const fileData = payload.fileData;
+        const fileSize = measureDataUrl(fileData, 'data:');
+        if (fileSize === null) {
             return safeAck(callback, { success: false, message: 'Invalid file data format' });
+        }
+        if (fileSize <= 0 || fileSize > MAX_FILE_BYTES) {
+            return safeAck(callback, { success: false, message: 'File must be between 1 byte and 8MB' });
         }
 
         const rawFileType = typeof payload.fileType === 'string' ? payload.fileType.toLowerCase() : 'application/octet-stream';
         // Sanitize MIME type
         const safeFileType = /^[a-z0-9\-\.\/]+$/.test(rawFileType) ? rawFileType.slice(0, 50) : 'application/octet-stream';
         const safeFileName = escapeHtml(payload.fileName).slice(0, 100) || 'attachment';
-
-        // Enforce per-room attachment RAM budget (15MB total)
-        // Evict older attachments if over budget
-        while (room.attachmentBytes + fileSize > MAX_ROOM_ATTACHMENT_BYTES && room.messages.length > 0) {
-            const oldestFileIdx = room.messages.findIndex(m => m.type === 'file' && m.fileData);
-            if (oldestFileIdx === -1) break;
-            const oldest = room.messages[oldestFileIdx];
-            room.attachmentBytes = Math.max(0, room.attachmentBytes - (oldest.fileSize || 0));
-            room.messages.splice(oldestFileIdx, 1);
-        }
 
         let safeReplyTo = null;
         if (payload.replyTo && typeof payload.replyTo === 'object') {
@@ -486,6 +535,7 @@ io.on('connection', (socket) => {
 
         const messageData = {
             id: crypto.randomUUID(),
+            clientId: sanitizeClientId(payload.clientId),
             type: 'file',
             sender: {
                 id: currentUser.id,
@@ -502,14 +552,7 @@ io.on('connection', (socket) => {
             timestamp: Date.now()
         };
 
-        room.attachmentBytes += fileSize;
-        room.messages.push(messageData);
-        if (room.messages.length > 100) {
-            const evicted = room.messages.shift();
-            if (evicted.type === 'file' && evicted.fileData) {
-                room.attachmentBytes = Math.max(0, room.attachmentBytes - (evicted.fileSize || 0));
-            }
-        }
+        storeMessage(room, messageData);
 
         io.to(currentRoomId).emit('new_message', messageData);
         safeAck(callback, { success: true, messageId: messageData.id });
@@ -543,42 +586,56 @@ io.on('connection', (socket) => {
 
     // Leave room
     socket.on('leave_room', () => {
-        handleUserExit(socket, currentRoomId, currentUser);
+        handleUserExit(currentRoomId, currentUser);
         currentRoomId = null;
         currentUser = null;
     });
 
     // Disconnect
-    socket.on('disconnect', () => {
-        handleUserExit(socket, currentRoomId, currentUser);
+    socket.on('disconnect', (reason) => {
+        const roomId = currentRoomId;
+        const user = currentUser;
         currentRoomId = null;
         currentUser = null;
+
+        const session = rooms.get(roomId)?.sessions.get(user?.id);
+        // Nothing to do if they left, or already resumed on a newer connection
+        if (!session || session.socketId !== socket.id) return;
+
+        if (reason === 'client namespace disconnect') {
+            return handleUserExit(roomId, user);
+        }
+
+        // Connection lost: hold their place so they can resume
+        io.to(roomId).emit('user_typing', { userId: user.id, username: user.username, isTyping: false });
+        session.graceTimer = setTimeout(() => handleUserExit(roomId, user), RECONNECT_GRACE_MS);
     });
 });
 
-function handleUserExit(socket, roomId, user) {
-    if (!roomId || !rooms.has(roomId)) return;
-
+function handleUserExit(roomId, user) {
     const room = rooms.get(roomId);
-    room.participants.delete(socket.id);
-    socket.leave(roomId);
+    const session = room?.sessions.get(user?.id);
+    if (!session) return;
 
-    if (user) {
-        socket.to(roomId).emit('user_left', {
-            userId: user.id,
-            username: user.username,
-            message: `${user.username} left the chat.`,
-            participants: Array.from(room.participants.values())
-        });
-    }
+    clearTimeout(session.graceTimer);
+    room.sessions.delete(user.id);
+    room.participants.delete(user.id);
+    io.in(session.socketId).socketsLeave(roomId);
+
+    io.to(roomId).emit('user_left', {
+        userId: user.id,
+        username: user.username,
+        message: `${user.username} left the chat.`,
+        participants: Array.from(room.participants.values())
+    });
 
     if (room.participants.size === 0) {
         destroyRoom(roomId, 'room_expired', { message: 'All participants left. Room closed.' });
-    } else if (room.hostSocketId === socket.id) {
+    } else if (room.hostId === user.id) {
         const nextHost = room.participants.values().next().value;
         if (nextHost) {
             nextHost.isHost = true;
-            room.hostSocketId = nextHost.id;
+            room.hostId = nextHost.id;
             room.hostName = nextHost.username;
             io.to(roomId).emit('host_changed', {
                 newHost: nextHost,

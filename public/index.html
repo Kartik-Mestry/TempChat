@@ -3,331 +3,256 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>TempChat — Ephemeral & Private Disposable Rooms</title>
+    <meta name="theme-color" content="#e8eaee">
+    <title>TempChat: chat rooms that disappear</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Syne:wght@600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=5.0">
+    <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css?v=6.0">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
-    <!-- App Container -->
     <div id="app" class="app-wrapper">
 
         <!-- ================= LOBBY SCREEN ================= -->
         <main id="lobby-screen" class="screen active">
-            <div class="lobby-card">
-                <header class="lobby-header">
-                    <div class="logo-badge">
-                        <span class="flame-icon">🔥</span>
-                        <span class="logo-text">Temp<span>Chat</span></span>
-                    </div>
-                    <p class="tagline">Disposable, zero-trace temporary chat rooms</p>
-                    <div class="privacy-pill">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                        <span>RAM Only &bull; Zero Disk Storage &bull; Auto-Destruct</span>
-                    </div>
-                </header>
-
-                <!-- Navigation Tabs -->
-                <div class="tab-switcher">
-                    <button id="tab-create-btn" class="tab-btn active" type="button">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
-                        Create Room
-                    </button>
-                    <button id="tab-join-btn" class="tab-btn" type="button">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
-                        Join with ID
-                    </button>
+            <section class="lobby-intro">
+                <p class="wordmark">TempChat</p>
+                <div class="lobby-statement">
+                    <h1>Chat in a room that disappears.</h1>
+                    <p>Messages are held in memory and never written to disk. When the time is up, or the last person leaves, the room is erased.</p>
                 </div>
+            </section>
 
-                <!-- Create Room Form -->
-                <form id="create-room-form" class="tab-content active">
-                    <div class="form-group">
-                        <label for="create-username">Your Nickname</label>
-                        <div class="input-wrapper">
-                            <input type="text" id="create-username" maxlength="20" placeholder="e.g. Maverick" required autocomplete="off">
+            <section class="lobby-panel">
+                <div class="lobby-panel-inner">
+                    <div class="tab-switcher" role="tablist" aria-label="Create or join a room">
+                        <button id="tab-create-btn" class="tab-btn active" type="button" role="tab" aria-selected="true" aria-controls="create-room-form">Create a room</button>
+                        <button id="tab-join-btn" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="join-room-form">Join a room</button>
+                    </div>
+
+                    <!-- Create Room Form -->
+                    <form id="create-room-form" class="tab-content active" role="tabpanel" aria-labelledby="tab-create-btn">
+                        <div class="form-group">
+                            <label for="create-username">Your nickname</label>
+                            <input type="text" id="create-username" class="text-input" maxlength="20" required autocomplete="off">
                         </div>
-                    </div>
 
-                    <div class="form-group">
-                        <label>Avatar Shade</label>
-                        <div class="color-picker" id="create-color-picker">
-                            <button type="button" class="color-circle active" data-color="#ff6b35" style="background: #ff6b35;" title="Sunset Orange"></button>
-                            <button type="button" class="color-circle" data-color="#fbf8f3" style="background: #fbf8f3;" title="Crisp Cream"></button>
-                            <button type="button" class="color-circle" data-color="#b5aca1" style="background: #b5aca1;" title="Warm Silver"></button>
-                            <button type="button" class="color-circle" data-color="#3a342e" style="background: #3a342e;" title="Espresso Charcoal"></button>
+                        <div class="form-group">
+                            <span class="group-label" id="create-color-label">Your colour</span>
+                            <div class="color-picker" id="create-color-picker" role="group" aria-labelledby="create-color-label"></div>
                         </div>
-                    </div>
 
-                    <div class="form-group">
-                        <label for="room-ttl">Room Expiry Time</label>
-                        <select id="room-ttl" class="custom-select">
-                            <option value="15">15 Minutes</option>
-                            <option value="30">30 Minutes</option>
-                            <option value="60" selected>1 Hour</option>
-                            <option value="180">3 Hours</option>
-                            <option value="1440">24 Hours</option>
-                        </select>
-                        <span class="field-hint">Room and all messages vanish permanently once expired.</span>
-                    </div>
+                        <fieldset class="form-group">
+                            <legend>Room lasts</legend>
+                            <div class="ttl-options" id="ttl-options">
+                                <label><input type="radio" name="room-ttl" value="15"><span>15 min</span></label>
+                                <label><input type="radio" name="room-ttl" value="30"><span>30 min</span></label>
+                                <label><input type="radio" name="room-ttl" value="60" checked><span>1 hour</span></label>
+                                <label><input type="radio" name="room-ttl" value="180"><span>3 hours</span></label>
+                                <label><input type="radio" name="room-ttl" value="1440"><span>24 hours</span></label>
+                            </div>
+                            <p class="field-hint" id="ttl-hint" aria-live="polite">Everything in the room is erased when it closes.</p>
+                        </fieldset>
 
-                    <button type="submit" class="primary-btn glow-btn" id="create-submit-btn">
-                        <span>Generate & Enter Room</span>
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
-                    </button>
-                </form>
+                        <button type="submit" class="btn btn-primary btn-large" id="create-submit-btn">Create room</button>
+                    </form>
 
-                <!-- Join Room Form -->
-                <form id="join-room-form" class="tab-content">
-                    <div class="form-group">
-                        <label for="join-room-id">Room ID</label>
-                        <div class="input-wrapper">
-                            <input type="text" id="join-room-id" placeholder="e.g. amber-haven-428" required autocomplete="off" spellcheck="false">
+                    <!-- Join Room Form -->
+                    <form id="join-room-form" class="tab-content" role="tabpanel" aria-labelledby="tab-join-btn">
+                        <div class="form-group">
+                            <label for="join-room-id">Room ID</label>
+                            <input type="text" id="join-room-id" class="text-input" placeholder="amber-haven-428" required autocomplete="off" autocapitalize="none" spellcheck="false">
+                            <p class="field-hint">The host can find this at the top of the room.</p>
                         </div>
-                        <span class="field-hint">Paste the randomized room ID given by the host.</span>
-                    </div>
 
-                    <div class="form-group">
-                        <label for="join-username">Your Nickname</label>
-                        <div class="input-wrapper">
-                            <input type="text" id="join-username" maxlength="20" placeholder="e.g. Phoenix" required autocomplete="off">
+                        <div class="form-group">
+                            <label for="join-username">Your nickname</label>
+                            <input type="text" id="join-username" class="text-input" maxlength="20" required autocomplete="off">
                         </div>
-                    </div>
 
-                    <div class="form-group">
-                        <label>Avatar Shade</label>
-                        <div class="color-picker" id="join-color-picker">
-                            <button type="button" class="color-circle active" data-color="#ff6b35" style="background: #ff6b35;" title="Sunset Orange"></button>
-                            <button type="button" class="color-circle" data-color="#fbf8f3" style="background: #fbf8f3;" title="Crisp Cream"></button>
-                            <button type="button" class="color-circle" data-color="#b5aca1" style="background: #b5aca1;" title="Warm Silver"></button>
-                            <button type="button" class="color-circle" data-color="#3a342e" style="background: #3a342e;" title="Espresso Charcoal"></button>
+                        <div class="form-group">
+                            <span class="group-label" id="join-color-label">Your colour</span>
+                            <div class="color-picker" id="join-color-picker" role="group" aria-labelledby="join-color-label"></div>
                         </div>
-                    </div>
 
-                    <button type="submit" class="primary-btn glow-btn" id="join-submit-btn">
-                        <span>Join Room</span>
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
-                    </button>
-                </form>
-            </div>
+                        <button type="submit" class="btn btn-primary btn-large" id="join-submit-btn">Join room</button>
+                    </form>
+                </div>
+            </section>
         </main>
 
         <!-- ================= CHAT SCREEN ================= -->
         <main id="chat-screen" class="screen">
-            <!-- Top Navbar -->
+            <!-- Shortens as the room's time runs out -->
+            <div class="life-line" aria-hidden="true"><div id="life-line-fill"></div></div>
+
             <header class="chat-navbar">
-                <div class="nav-left">
-                    <div class="nav-brand">
-                        <span class="flame-icon">🔥</span>
-                        <span class="brand-title">Temp<span>Chat</span></span>
-                    </div>
-                    <div class="room-id-badge" id="room-id-container" title="Click to copy Room ID">
-                        <span class="room-label">ROOM:</span>
-                        <code id="display-room-id">...</code>
-                        <button type="button" class="copy-icon-btn" id="copy-room-id-btn" title="Copy Room ID">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                        </button>
-                    </div>
-                </div>
+                <span class="wordmark nav-brand">TempChat</span>
+                <button type="button" class="room-id-button" id="room-id-container" title="Copy room ID">
+                    <span id="display-room-id">...</span>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                </button>
 
-                <div class="nav-center">
-                    <div class="timer-pill" title="Time remaining before room self-destructs">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                        <span id="expiry-timer">00:00:00</span>
-                    </div>
-                </div>
+                <span id="expiry-timer" class="expiry-timer" role="timer" title="Time left before this room is erased">0:00</span>
 
-                <div class="nav-right">
-                    <button class="nav-btn" id="share-modal-btn" title="Share invite link or QR code">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-                        <span class="btn-text">Share</span>
+                <div class="nav-actions">
+                    <button type="button" class="nav-btn" id="share-modal-btn" aria-label="Invite people">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>
+                        <span class="btn-text">Invite</span>
                     </button>
-
-                    <button class="nav-btn" id="participants-toggle-btn" title="Toggle participants list">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                    <button type="button" class="nav-btn" id="participants-toggle-btn" aria-label="People in this room" aria-controls="participants-sidebar">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
                         <span id="participants-count-badge">1</span>
                     </button>
-
-                    <button class="nav-btn danger-nav-btn" id="burn-room-btn" title="Instantly destroy room for all users (Host only)">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
-                        <span class="btn-text">Burn Room</span>
+                    <button type="button" class="nav-btn" id="burn-room-btn" aria-label="Burn room">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
+                        <span class="btn-text">Burn room</span>
                     </button>
-
-                    <button class="nav-btn leave-btn" id="leave-room-btn" title="Leave room">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                    <button type="button" class="nav-btn" id="leave-room-btn" aria-label="Leave room" title="Leave room">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
                     </button>
                 </div>
             </header>
 
-            <!-- Main Layout: Messages + Participants Sidebar -->
             <div class="chat-layout">
-                <!-- Chat Feed -->
-                <section class="chat-feed-area">
+                <section class="chat-feed-area" aria-label="Conversation">
                     <div id="messages-container" class="messages-container">
-                        <!-- Welcome Room Card -->
-                        <div class="room-welcome-card">
-                            <div class="welcome-header">
-                                <span class="welcome-icon">🔒</span>
-                                <div>
-                                    <h3>Temporary Chat Room Ready</h3>
-                                    <p>Share this Room ID with anyone you want to join. When everyone leaves or the timer hits zero, all messages disappear.</p>
-                                </div>
-                            </div>
-                            <div class="share-box">
-                                <span class="share-code" id="welcome-room-id">...</span>
-                                <button type="button" class="btn-sm" id="welcome-copy-btn">Copy Link</button>
+                        <div class="room-welcome">
+                            <h2>This room is open</h2>
+                            <p>Send the link to anyone you want here. They can join until the time runs out or the host burns the room.</p>
+                            <div class="welcome-share">
+                                <span id="welcome-room-id">...</span>
+                                <button type="button" class="btn btn-secondary" id="welcome-copy-btn">Copy link</button>
                             </div>
                         </div>
                     </div>
 
-                    <!-- Typing Indicator -->
                     <div id="typing-indicator" class="typing-indicator hidden">
-                        <div class="dots"><span></span><span></span><span></span></div>
-                        <span id="typing-text">Someone is typing...</span>
+                        <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
+                        <span id="typing-text">Someone is typing</span>
                     </div>
 
-                    <!-- Input Footer -->
                     <footer class="chat-footer">
-                        <!-- Reply Quoting Preview Bar -->
-                        <div id="reply-preview-bar" class="reply-preview-bar hidden">
-                            <div class="reply-preview-border"></div>
-                            <div class="reply-preview-info">
-                                <span class="reply-preview-label">Replying to <strong id="reply-to-user">User</strong></span>
-                                <p id="reply-to-text" class="reply-preview-text">Message preview...</p>
-                            </div>
-                            <button type="button" id="cancel-reply-btn" class="cancel-reply-btn" title="Cancel reply">
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                            </button>
-                        </div>
-
-                        <!-- Active Voice Recording Bar -->
-                        <div id="voice-recording-bar" class="voice-recording-bar hidden">
-                            <div class="recording-pulsing-dot"></div>
-                            <span id="recording-timer" class="recording-timer">0:00 / 0:30</span>
-                            <span class="recording-status">Recording voice note...</span>
-                            <button type="button" id="cancel-voice-btn" class="btn-cancel-voice" title="Cancel">Cancel</button>
-                            <button type="button" id="send-voice-btn" class="btn-send-voice" title="Send Voice Note">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-                                <span>Send</span>
-                            </button>
-                        </div>
-
-                        <form id="chat-form" class="chat-input-form">
-                            <!-- Hidden File Input -->
-                            <input type="file" id="file-input" hidden style="display: none;" accept="image/*,.pdf,.txt,.doc,.docx,.zip">
-
-                            <button type="button" class="icon-action-btn" id="attach-file-btn" title="Attach file or image (Max 8MB)">
-                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-                            </button>
-
-                            <button type="button" class="icon-action-btn" id="voice-record-btn" title="Record voice note (Click to record)">
-                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-                            </button>
-
-                            <div class="textarea-wrapper">
-                                <textarea id="message-input" rows="1" placeholder="Type a message... (Shift+Enter for newline)" maxlength="4000" autocomplete="off"></textarea>
+                        <div class="composer">
+                            <div id="reply-preview-bar" class="reply-preview-bar hidden">
+                                <div class="reply-preview-info">
+                                    <span class="reply-preview-label">Replying to <strong id="reply-to-user">User</strong></span>
+                                    <p id="reply-to-text" class="reply-preview-text"></p>
+                                </div>
+                                <button type="button" id="cancel-reply-btn" class="icon-btn" aria-label="Cancel reply">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                                </button>
                             </div>
 
-                            <button type="submit" class="send-btn" id="send-message-btn" title="Send message">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-                            </button>
-                        </form>
+                            <div id="voice-recording-bar" class="voice-recording-bar hidden">
+                                <span class="recording-dot" aria-hidden="true"></span>
+                                <span class="recording-status">Recording</span>
+                                <span id="recording-timer" class="recording-timer">0:00 / 0:30</span>
+                                <button type="button" id="cancel-voice-btn" class="btn btn-quiet">Cancel</button>
+                                <button type="button" id="send-voice-btn" class="btn btn-primary">Send</button>
+                            </div>
+
+                            <form id="chat-form" class="chat-input-form">
+                                <input type="file" id="file-input" hidden accept="image/*,.pdf,.txt,.doc,.docx,.zip">
+                                <button type="button" class="icon-btn" id="attach-file-btn" aria-label="Attach a file" title="Attach a file, up to 8 MB">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                                </button>
+                                <button type="button" class="icon-btn" id="voice-record-btn" aria-label="Record a voice note" title="Record a voice note, up to 30 seconds">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
+                                </button>
+                                <textarea id="message-input" rows="1" placeholder="Write a message" aria-label="Message" maxlength="4000" autocomplete="off"></textarea>
+                                <button type="submit" class="send-btn" id="send-message-btn" aria-label="Send message" title="Send message">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                                </button>
+                            </form>
+                        </div>
                     </footer>
                 </section>
 
-                <!-- Participants Sidebar -->
-                <aside id="participants-sidebar" class="participants-sidebar">
+                <aside id="participants-sidebar" class="participants-sidebar" aria-label="People in this room">
                     <div class="sidebar-header">
-                        <h4>Participants (<span id="sidebar-count">1</span>)</h4>
-                        <button type="button" class="close-sidebar-btn" id="close-sidebar-btn">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                        <h2>In this room <span id="sidebar-count">1</span></h2>
+                        <button type="button" class="icon-btn" id="close-sidebar-btn" aria-label="Close people panel">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
                         </button>
                     </div>
-                    <ul id="participants-list" class="participants-list">
-                        <!-- Populated by JavaScript -->
-                    </ul>
-                    <div class="sidebar-footer">
-                        <div class="sound-toggle-row">
-                            <span>Message Sounds</span>
-                            <label class="switch">
-                                <input type="checkbox" id="sound-toggle" checked>
-                                <span class="slider round"></span>
-                            </label>
-                        </div>
-                    </div>
+                    <ul id="participants-list" class="participants-list"></ul>
+                    <label class="sound-toggle-row">
+                        <span>Message sounds</span>
+                        <input type="checkbox" class="switch" id="sound-toggle" role="switch" checked>
+                    </label>
                 </aside>
             </div>
         </main>
 
-        <!-- ================= SHARE MODAL ================= -->
+        <!-- ================= SHARE DIALOG ================= -->
         <div id="share-modal" class="modal-overlay hidden">
-            <div class="modal-card">
+            <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="share-title">
                 <div class="modal-header">
-                    <h3>Invite Participants</h3>
-                    <button type="button" class="modal-close-btn" id="share-modal-close">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    <h2 id="share-title">Invite people</h2>
+                    <button type="button" class="icon-btn" id="share-modal-close" aria-label="Close">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
                     </button>
                 </div>
-                <div class="modal-body">
-                    <p class="modal-description">Share the Room ID or direct link. Anyone with this code can join until the room is destroyed.</p>
-
-                    <div class="share-field">
-                        <label>Room ID</label>
-                        <div class="share-copy-row">
-                            <input type="text" id="share-room-id-input" readonly>
-                            <button type="button" class="btn-sm" id="copy-modal-id-btn">Copy ID</button>
-                        </div>
+                <p class="modal-description">Anyone with the link or room ID can join while the room is open.</p>
+                <div class="form-group">
+                    <label for="share-room-link-input">Link</label>
+                    <div class="share-copy-row">
+                        <input type="text" id="share-room-link-input" class="text-input" readonly>
+                        <button type="button" class="btn btn-primary" id="copy-modal-link-btn">Copy link</button>
                     </div>
-
-                    <div class="share-field">
-                        <label>Direct Join Link</label>
-                        <div class="share-copy-row">
-                            <input type="text" id="share-room-link-input" readonly>
-                            <button type="button" class="btn-sm" id="copy-modal-link-btn">Copy Link</button>
-                        </div>
+                </div>
+                <div class="form-group">
+                    <label for="share-room-id-input">Room ID</label>
+                    <div class="share-copy-row">
+                        <input type="text" id="share-room-id-input" class="text-input" readonly>
+                        <button type="button" class="btn btn-secondary" id="copy-modal-id-btn">Copy ID</button>
                     </div>
-
-                    <div class="qr-container">
-                        <label>Scan to Join on Mobile</label>
-                        <div id="qrcode-box" class="qrcode-wrapper"></div>
-                    </div>
+                </div>
+                <div class="qr-container">
+                    <div id="qrcode-box" class="qrcode-wrapper"></div>
+                    <p>Scan with a phone camera to join from there.</p>
                 </div>
             </div>
         </div>
 
-        <!-- ================= BURN CONFIRMATION MODAL ================= -->
+        <!-- ================= LEAVE DIALOG ================= -->
+        <div id="leave-modal" class="modal-overlay hidden">
+            <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="leave-title">
+                <h2 id="leave-title">Leave this room?</h2>
+                <p class="modal-description">You can come back with the room ID while the room is open. If you're the last one here, it's erased.</p>
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-secondary" id="cancel-leave-btn">Stay</button>
+                    <button type="button" class="btn btn-primary" id="confirm-leave-btn">Leave room</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= BURN DIALOG ================= -->
         <div id="burn-modal" class="modal-overlay hidden">
-            <div class="modal-card burn-alert-card">
-                <div class="modal-header">
-                    <h3 class="danger-text">Burn This Room?</h3>
-                    <button type="button" class="modal-close-btn" id="burn-modal-close">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                    </button>
-                </div>
-                <div class="modal-body">
-                    <p>Are you sure? This will <strong>immediately disconnect all users</strong> and permanently wipe this room and every message from memory. This action cannot be undone.</p>
-                    <div class="modal-actions">
-                        <button type="button" class="secondary-btn" id="cancel-burn-btn">Cancel</button>
-                        <button type="button" class="danger-btn" id="confirm-burn-btn">Yes, Burn & Wipe Room</button>
-                    </div>
+            <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="burn-title">
+                <h2 id="burn-title">Burn this room?</h2>
+                <p class="modal-description">Everyone is disconnected and every message is erased right away. This can't be undone.</p>
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-secondary" id="cancel-burn-btn">Keep room</button>
+                    <button type="button" class="btn btn-danger" id="confirm-burn-btn">Burn room</button>
                 </div>
             </div>
         </div>
 
-        <!-- ================= IMAGE PREVIEW LIGHTBOX ================= -->
-        <div id="lightbox-modal" class="modal-overlay hidden">
-            <div class="lightbox-content">
-                <button type="button" class="lightbox-close" id="lightbox-close">&times;</button>
-                <img id="lightbox-img" src="" alt="Full Preview">
-            </div>
+        <!-- ================= IMAGE PREVIEW ================= -->
+        <div id="lightbox-modal" class="modal-overlay lightbox hidden" role="dialog" aria-modal="true" aria-label="Image preview">
+            <button type="button" class="icon-btn lightbox-close" id="lightbox-close" aria-label="Close image">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+            <img id="lightbox-img" src="" alt="Full-size preview">
         </div>
 
-        <!-- Toast Notification Area -->
-        <div id="toast-container" class="toast-container"></div>
+        <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
     </div>
 
-    <script src="app.js?v=5.0"></script>
+    <script src="app.js?v=6.0"></script>
 </body>
 </html>
